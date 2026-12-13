@@ -26,12 +26,12 @@ class LearnedCorrectionsTest {
         assertFalse(LearnedWordsCore.isNearbyKey('a', 'l'))
     }
 
-    @Test fun `correction applies after the second fix`() {
+    @Test fun `correction applies after the first fix`() {
         val c = LearnedWordsCore()
-        assertEquals(1, c.recordReplacement("kr", "it", 1)!!.count)
         assertNull(c.correctionFor("kr"))
-        assertEquals(2, c.recordReplacement("kr", "it", 2)!!.count)
+        assertEquals(1, c.recordReplacement("kr", "it", 1)!!.count)
         assertEquals("it", c.correctionFor("kr"))
+        assertEquals(2, c.recordReplacement("kr", "it", 2)!!.count)
     }
 
     @Test fun `capitalization follows what was typed`() {
@@ -48,7 +48,7 @@ class LearnedCorrectionsTest {
         c.recordReplacement("kr", "it", 1)
         c.recordReplacement("kr", "it", 2)
         assertEquals(1, c.recordReplacement("kr", "or", 3)!!.count)
-        assertNull(c.correctionFor("kr"))
+        assertEquals("the latest habit wins", "or", c.correctionFor("kr"))
     }
 
     @Test fun `rewording is not learned`() {

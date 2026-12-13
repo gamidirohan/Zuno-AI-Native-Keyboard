@@ -26,6 +26,8 @@ import org.futo.inputmethod.keyboard.Keyboard;
 import org.futo.inputmethod.latin.SuggestedWords.SuggestedWordInfo;
 import org.futo.inputmethod.latin.common.Constants;
 import org.futo.inputmethod.latin.learning.LearnedWords;
+import org.futo.inputmethod.latin.learning.PersonalMemory;
+import org.futo.inputmethod.latin.learning.PersonalMemoryCore;
 import org.futo.inputmethod.latin.utils.AutocorrectRules;
 import org.futo.inputmethod.latin.common.StringUtils;
 import org.futo.inputmethod.latin.define.DebugFlags;
@@ -154,7 +156,7 @@ public final class Suggest {
             final WordComposer wordComposer, final int inputStyleIfNotPrediction,
             final boolean isCorrectionEnabled, final int sequenceNumber,
             final Locale locale, final SuggestionResults suggestionResults,
-            final float autoCorrectionThreshold
+            final float autoCorrectionThreshold, final NgramContext ngramContext
     ) {
         final String typedWordString = wordComposer.getTypedWord();
         final int trailingSingleQuotesCount =
@@ -269,6 +271,31 @@ public final class Suggest {
         boolean willAutoCorrect = learnedCorrection != null
                 ? isCorrectionEnabled
                 : hasAutoCorrection && !isLearnedWord;
+        // The user's own writing: keep words they use, and prefer the correction that fits
+        // what they usually write after the previous word.
+        if (learnedCorrection == null && !isLearnedWord && isCorrectionEnabled
+                && !resultsArePredictions && !wordComposer.isResumed()
+                && !wordComposer.hasDigits() && !wordComposer.isMostlyCaps()
+                && !TextUtils.isEmpty(typedWordString)
+                && !StringUtils.lastPartLooksLikeURL(typedWordString)) {
+            final ArrayList<String> candidates = new ArrayList<>();
+            for (int i = 0; i < Math.min(PersonalMemoryCore.MAX_CANDIDATES,
+                    suggestionsContainer.size()); i++) {
+                candidates.add(suggestionsContainer.get(i).mWord);
+            }
+            final PersonalMemoryCore.Decision decision = PersonalMemory.decide(
+                    previousWordOf(ngramContext), typedWordString, candidates, willAutoCorrect,
+                    foundInDictionary || firstOcurrenceOfTypedWordInSuggestions > -1);
+            if (decision instanceof PersonalMemoryCore.Decision.KeepTyped) {
+                willAutoCorrect = false;
+            } else if (decision instanceof PersonalMemoryCore.Decision.UseCandidate) {
+                final int index = ((PersonalMemoryCore.Decision.UseCandidate) decision).getIndex();
+                if (index > 0) {
+                    suggestionsContainer.add(0, suggestionsContainer.remove(index));
+                }
+                willAutoCorrect = true;
+            }
+        }
         // Keep a texting "u" or "r" as typed instead of capitalising it.
         if (willAutoCorrect && !suggestionsContainer.isEmpty()
                 && AutocorrectRules.isUnwantedCaseChange(typedWordString,
@@ -315,6 +342,12 @@ public final class Suggest {
     }
 
 
+    private static String previousWordOf(final NgramContext ngramContext) {
+        if (ngramContext == null || ngramContext.isBeginningOfSentenceContext()) return null;
+        final CharSequence word = ngramContext.getNthPrevWord(1);
+        return TextUtils.isEmpty(word) ? null : word.toString();
+    }
+
     // Retrieves suggestions for non-batch input (typing, recorrection, predictions...)
     // and calls the callback function with the suggestions.
     private void getSuggestedWordsForNonBatchInput(final WordComposer wordComposer,
@@ -329,7 +362,8 @@ public final class Suggest {
 
         callback.onGetSuggestedWords(
             obtainNonBatchedInputSuggestedWords(wordComposer, inputStyleIfNotPrediction,
-                isCorrectionEnabled, sequenceNumber, locale, suggestionResults, mAutoCorrectionThreshold)
+                isCorrectionEnabled, sequenceNumber, locale, suggestionResults, mAutoCorrectionThreshold,
+                ngramContext)
         );
     }
 

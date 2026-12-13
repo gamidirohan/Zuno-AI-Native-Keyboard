@@ -40,6 +40,7 @@ import org.futo.inputmethod.latin.LastComposedWord;
 import org.futo.inputmethod.latin.LatinIMELegacy;
 import org.futo.inputmethod.latin.NgramContext;
 import org.futo.inputmethod.latin.learning.LearnedWords;
+import org.futo.inputmethod.latin.learning.PersonalMemory;
 import org.futo.inputmethod.latin.utils.WordCase;
 import org.futo.inputmethod.latin.RichInputConnection;
 import org.futo.inputmethod.latin.Suggest;
@@ -1360,10 +1361,20 @@ public final class InputLogic {
 
                 // Lets learning tell a rejected autocorrection from an ordinary edit.
                 LearnedWords.onWordDeleted(wordBeingDeleted);
+                // A word typed a moment ago and deleted again was probably a mistake.
+                PersonalMemory.unlearn(previousWordOf(mConnection.getNgramContextFromNthPreviousWord(
+                        settingsValues.mSpacingAndPunctuations, 2)), wordBeingDeleted);
                 return true;
             }
         }
         return false;
+    }
+
+    /** The word before, or null at the start of a sentence or when there is none. */
+    private static String previousWordOf(final NgramContext ngramContext) {
+        if (ngramContext == null || ngramContext.isBeginningOfSentenceContext()) return null;
+        final CharSequence word = ngramContext.getNthPrevWord(1);
+        return TextUtils.isEmpty(word) ? null : word.toString();
     }
 
     /** Not in incognito or password fields, nor when the user turned learning off. */
@@ -1911,6 +1922,15 @@ public final class InputLogic {
             unlearnWord(committedWordString, inputTransaction.mSettingsValues,
                     Constants.EVENT_REVERT);
         }
+        // The user wrote what they typed, not the correction.
+        {
+            final String previousWord = previousWordOf(mConnection.getNgramContextFromNthPreviousWord(
+                    inputTransaction.mSettingsValues.mSpacingAndPunctuations, 1));
+            PersonalMemory.unlearn(previousWord, committedWordString);
+            if (shouldLearnFromCorrections(inputTransaction.mSettingsValues)) {
+                PersonalMemory.learn(previousWord, originallyTypedWordString);
+            }
+        }
         // The user undid an autocorrection: remember the word they typed.
         LearnedWords.onAutocorrectReverted(originallyTypedWordString,
                 shouldLearnFromCorrections(inputTransaction.mSettingsValues));
@@ -2439,6 +2459,10 @@ public final class InputLogic {
         performAdditionToUserHistoryDictionary(settingsValues, chosenWord, ngramContext, importance);
         // If the user just deleted a word, this may be what they typed instead of it.
         LearnedWords.onWordCommitted(chosenWord, shouldLearnFromCorrections(settingsValues));
+        // Remember how the user writes, word by word, in any language.
+        if (shouldLearnFromCorrections(settingsValues)) {
+            PersonalMemory.learn(previousWordOf(ngramContext), chosenWord);
+        }
         if (DebugFlags.DEBUG_ENABLED) {
             long runTimeMillis = System.currentTimeMillis() - startTimeMillis;
             Log.d(TAG, "commitChosenWord() : " + runTimeMillis + " ms to run "

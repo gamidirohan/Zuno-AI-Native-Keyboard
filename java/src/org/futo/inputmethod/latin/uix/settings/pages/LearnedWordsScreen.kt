@@ -20,6 +20,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import org.futo.inputmethod.latin.learning.LearnedWords
 import org.futo.inputmethod.latin.learning.LearnedWordsCore
+import org.futo.inputmethod.latin.learning.PersonalMemory
 import org.futo.inputmethod.latin.settings.Settings
 import org.futo.inputmethod.latin.uix.settings.ScreenTitle
 import org.futo.inputmethod.latin.uix.settings.ScrollableList
@@ -30,11 +31,31 @@ import org.futo.inputmethod.latin.uix.settings.Tip
 @Composable
 fun LearnedWordsScreen(navController: NavHostController = rememberNavController()) {
     val context = LocalContext.current
-    LaunchedEffect(Unit) { LearnedWords.load(context) }
+    LaunchedEffect(Unit) {
+        LearnedWords.load(context)
+        PersonalMemory.load(context)
+    }
 
     val words by LearnedWords.words.collectAsState()
     val corrections by LearnedWords.corrections.collectAsState()
+    val memorySize by PersonalMemory.size.collectAsState()
     var confirmClear by remember { mutableStateOf(false) }
+    var confirmClearMemory by remember { mutableStateOf(false) }
+
+    if (confirmClearMemory) {
+        AlertDialog(
+            onDismissRequest = { confirmClearMemory = false },
+            title = { Text("Forget your writing?") },
+            text = { Text("Autocorrect will stop following the words and phrases you usually write until it learns them again.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClearMemory = false
+                    PersonalMemory.clear()
+                }) { Text("Forget") }
+            },
+            dismissButton = { TextButton(onClick = { confirmClearMemory = false }) { Text("Cancel") } }
+        )
+    }
 
     if (confirmClear) {
         AlertDialog(
@@ -65,8 +86,12 @@ fun LearnedWordsScreen(navController: NavHostController = rememberNavController(
                     "with Telugu, Hindi or Tamil typed in English letters, names and slang.\n\n" +
                     "Your typos: when you delete a word and type a similar one instead, or tap a " +
                     "suggestion in place of what you typed (\"kr\" -> \"it\"), the keyboard " +
-                    "learns it. After the second time, it corrects that typo for you. Real " +
-                    "dictionary words are never learned as typos."
+                    "learns it and corrects that typo for you from then on. Real " +
+                    "dictionary words are never learned as typos.\n\n" +
+                    "Your writing: the keyboard remembers the words you write and which word you " +
+                    "usually put after which, in any language. A word you have written a few " +
+                    "times is not autocorrected away, and when a typo could be several words, " +
+                    "the one that fits your usual phrase wins. It is stored only on this phone."
         )
 
         SettingToggleSharedPrefs(
@@ -86,8 +111,14 @@ fun LearnedWordsScreen(navController: NavHostController = rememberNavController(
             }
         ) {}
 
+        SettingItem(
+            title = "Your writing",
+            subtitle = "${memorySize.words} words and ${memorySize.pairs} word pairs remembered. Tap to forget.",
+            onClick = { confirmClearMemory = true }
+        ) {}
+
         if (corrections.isNotEmpty()) {
-            Tip("Your typos (corrected after ${LearnedWordsCore.APPLY_CORRECTION_AFTER} times)")
+            Tip("Your typos")
         }
         corrections.forEach { entry ->
             val status = if (entry.count >= LearnedWordsCore.APPLY_CORRECTION_AFTER) {

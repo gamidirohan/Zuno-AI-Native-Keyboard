@@ -360,8 +360,12 @@ class LearnedWordsCore(
 
     companion object {
         const val STOP_AUTOCORRECT_AFTER = 1
-        /** A personal typo is autocorrected once the user has fixed it this many times. */
-        const val APPLY_CORRECTION_AFTER = 2
+        /**
+         * A personal typo is autocorrected once the user has fixed it this many times. One is
+         * enough: real dictionary words are never learned as typos, and every learned typo can
+         * be removed in settings.
+         */
+        const val APPLY_CORRECTION_AFTER = 1
         /** How long after deleting a word the next word still counts as its replacement. */
         const val REPLACE_WINDOW_MILLIS = 30_000L
         const val SAVE_TO_DICTIONARY_AFTER = 2

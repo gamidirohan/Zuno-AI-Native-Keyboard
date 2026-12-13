@@ -51,7 +51,8 @@ Open it from the **sparkle button** on the toolbar, or **long-press the emoji bu
 ### A keyboard that learns how you type
 
 - **Words you keep.** Tap the word as you typed it instead of the correction, or undo an autocorrection with backspace, and Zuno stops changing that word. If you undo and then fix the word yourself, nothing is learned. Do it twice and the word joins your dictionary and appears in suggestions. This is useful for Hinglish, Tanglish, Telugu-English, names and slang.
-- **Your typos.** Delete a word and retype it, or tap a suggestion instead, and Zuno learns the pair (`kr → it`, `whys → why's`). After the second time, it fixes that typo for you. Real dictionary words are never learned as typos, so `the` never turns into `they`.
+- **Your typos.** Delete a word and retype it, or tap a suggestion instead, and Zuno learns the pair (`kr → it`, `whys → why's`). From then on, it fixes that typo for you. Real dictionary words are never learned as typos, so `the` never turns into `they`.
+- **Your writing.** Zuno remembers the words you write and which word you usually put after which, in any language: English, Telugu, Tamil or Hindi typed in English letters all count. Words you write often stop being autocorrected away, and when a typo could be several words, the one that fits your usual phrase wins. It learns from every word as you type, with no training step.
 - Everything it learns is listed under **Settings → Text Prediction → Learned Words**, where you can edit it. Nothing is learned in password or incognito fields.
 
 ### Nothing-inspired design
