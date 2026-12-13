@@ -29,6 +29,9 @@ import org.futo.inputmethod.latin.learning.LearnedWords;
 import org.futo.inputmethod.latin.learning.PersonalMemory;
 import org.futo.inputmethod.latin.learning.PersonalMemoryCore;
 import org.futo.inputmethod.latin.utils.AutocorrectRules;
+import org.futo.inputmethod.latin.utils.ExpressiveTyping;
+import org.futo.inputmethod.latin.utils.MainDictionaryLookup;
+import org.futo.inputmethod.latin.learning.LearnedWordsCore;
 import org.futo.inputmethod.latin.common.StringUtils;
 import org.futo.inputmethod.latin.define.DebugFlags;
 import org.futo.inputmethod.latin.settings.SettingsValuesForSuggestion;
@@ -251,7 +254,11 @@ public final class Suggest {
 
         // Words the user has kept after autocorrect changed them (for example Telugu, Hindi or
         // Tamil typed in English letters) are left as typed.
-        final boolean isLearnedWord = !resultsArePredictions && LearnedWords.isKept(typedWordString);
+        // Stretched words ("heyyyy") and texting short forms ("wtvr", "stfu") are written on
+        // purpose, so they are left as typed too.
+        final boolean isLearnedWord = !resultsArePredictions && (LearnedWords.isKept(typedWordString)
+                || ExpressiveTyping.isStretched(typedWordString)
+                || ExpressiveTyping.isTextingWord(typedWordString));
 
         // The user's own typos ("kr" -> "it"), learned from words they fixed themselves. This
         // goes first and is autocorrected even when the dictionary would not.
@@ -294,6 +301,33 @@ public final class Suggest {
                     suggestionsContainer.add(0, suggestionsContainer.remove(index));
                 }
                 willAutoCorrect = true;
+            }
+        }
+        // Two words typed together, with a key above the spacebar hit instead of space
+        // ("thatnwhy") or the space missed ("thatwhy"): split them, unless a one-letter fix of
+        // the word is the more likely explanation.
+        if (isCorrectionEnabled && learnedCorrection == null && !isLearnedWord
+                && !resultsArePredictions && !wordComposer.isResumed()
+                && !wordComposer.hasDigits() && !wordComposer.isMostlyCaps()
+                && !foundInDictionary && firstOcurrenceOfTypedWordInSuggestions < 0
+                && !PersonalMemory.isPersonalWord(typedWordString)) {
+            final boolean topIsCloseTypo = willAutoCorrect && !suggestionsContainer.isEmpty()
+                    && LearnedWordsCore.Companion.editDistance(typedWordString.toLowerCase(Locale.ROOT),
+                            suggestionsContainer.get(0).mWord.toLowerCase(Locale.ROOT)) <= 1;
+            if (!topIsCloseTypo) {
+                final String split = ExpressiveTyping.splitRunTogether(typedWordString,
+                        MainDictionaryLookup::frequencyOf);
+                if (split != null) {
+                    suggestionsContainer.removeIf(info -> split.equals(info.mWord));
+                    suggestionsContainer.add(0, new SuggestedWordInfo(split,
+                            "" /* prevWordsContext */, SuggestedWordInfo.MAX_SCORE,
+                            SuggestedWordInfo.KIND_WHITELIST
+                                    | SuggestedWordInfo.KIND_FLAG_APPROPRIATE_FOR_AUTO_CORRECTION,
+                            Dictionary.DICTIONARY_USER_TYPED,
+                            SuggestedWordInfo.NOT_AN_INDEX /* indexOfTouchPointOfSecondWord */,
+                            SuggestedWordInfo.NOT_A_CONFIDENCE /* autoCommitFirstWordConfidence */));
+                    willAutoCorrect = true;
+                }
             }
         }
         // Keep a texting "u" or "r" as typed instead of capitalising it.

@@ -79,6 +79,9 @@ object PersonalMemory {
     }
 
     @JvmStatic
+    fun isPersonalWord(word: String): Boolean = synchronized(core) { core.isPersonalWord(word) }
+
+    @JvmStatic
     fun decide(
         prev: String?,
         typed: String,

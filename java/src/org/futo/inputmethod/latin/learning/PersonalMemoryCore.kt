@@ -106,6 +106,7 @@ class PersonalMemoryCore {
             }
             val topIsFavoured = contextFavours && bestIndex == 0
             if (isPersonalWord(typed) && !topIsFavoured) return Decision.KeepTyped
+            if (!topIsFavoured) habitualCandidate(typed, candidates)?.let { return Decision.UseCandidate(it) }
             return Decision.NoChange
         }
 
@@ -114,6 +115,27 @@ class PersonalMemoryCore {
             return Decision.UseCandidate(bestIndex)
         }
         return Decision.NoChange
+    }
+
+    /**
+     * Index of a candidate (after the first) that the user writes often while they have never
+     * written the first, and that is at least as close to [typed]: "tgats" becomes "that's",
+     * which the user writes all the time, rather than "that'd". Null if there is none.
+     */
+    private fun habitualCandidate(typed: String, candidates: List<String>): Int? {
+        val top = candidates.firstOrNull() ?: return null
+        if (unigram(top) > 0) return null
+        val t = typed.lowercase(Locale.ROOT)
+        val topDistance = LearnedWordsCore.editDistance(t, top.lowercase(Locale.ROOT))
+        for (i in 1 until minOf(HABIT_CANDIDATES, candidates.size)) {
+            val c = candidates[i]
+            if (normalise(c) == normalise(typed)) continue
+            if (unigram(c) >= KNOWN_AFTER
+                    && LearnedWordsCore.editDistance(t, c.lowercase(Locale.ROOT)) <= topDistance) {
+                return i
+            }
+        }
+        return null
     }
 
     fun clear() {
@@ -212,6 +234,8 @@ class PersonalMemoryCore {
         /** How often a pair must have been written before it changes a correction. */
         const val CONTEXT_MIN = 2
         const val MAX_CANDIDATES = 5
+        /** How far down the suggestions a habitual word may be picked from. */
+        const val HABIT_CANDIDATES = 3
         const val MAX_WORDS = 20_000
         const val MAX_PAIRS = 40_000
         const val UNLEARN_WINDOW_MILLIS = 2 * 60_000L

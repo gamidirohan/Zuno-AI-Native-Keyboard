@@ -214,6 +214,12 @@ public final class CapsModeUtils {
         if (j <= 0) return TextUtils.CAP_MODE_CHARACTERS & reqModes;
         char c = cs.charAt(--j);
 
+        // After an ellipsis ("..." or "\u2026") the sentence usually carries on ("heyyy...
+        // wassup"), so the next word is not capitalised.
+        if (c == '\u2026' || (c == '.' && j > 0 && cs.charAt(j - 1) == '.')) {
+            return (TextUtils.CAP_MODE_CHARACTERS | TextUtils.CAP_MODE_WORDS) & reqModes;
+        }
+
         // We found the next interesting chunk of text ; next we need to determine if it's the
         // end of a sentence. If we have a sentence terminator (typically a question mark or an
         // exclamation mark), then it's the end of a sentence; however, we treat the abbreviation

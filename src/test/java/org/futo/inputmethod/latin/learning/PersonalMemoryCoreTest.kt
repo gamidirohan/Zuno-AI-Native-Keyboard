@@ -89,6 +89,24 @@ class PersonalMemoryCoreTest {
         assertEquals(Decision.NoChange, m.decide("how", "ra", listOf("are"), true, false))
     }
 
+    @Test fun `a word you write often beats one you never write`() {
+        val m = PersonalMemoryCore()
+        write(m, "that's", times = 3)
+        // "tgats": "that'd" is the keyboard's pick, but the user writes "that's".
+        assertEquals(Decision.UseCandidate(1),
+            m.decide(null, "tgats", listOf("that'd", "that's"), true, false))
+        // Not when the user also writes the first one.
+        write(m, "that'd")
+        assertEquals(Decision.NoChange,
+            m.decide(null, "tgats", listOf("that'd", "that's"), true, false))
+    }
+
+    @Test fun `a habitual word must be as close to what was typed`() {
+        val m = PersonalMemoryCore()
+        write(m, "thanks", times = 3)
+        assertEquals(Decision.NoChange, m.decide(null, "tgat", listOf("that", "thanks"), true, false))
+    }
+
     @Test fun `unlearn only takes back recent counts`() {
         val m = PersonalMemoryCore()
         m.learn("em", "chestnut", 0)

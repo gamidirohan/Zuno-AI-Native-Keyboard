@@ -170,6 +170,9 @@ public interface DictionaryFacilitator {
     /** True if the word is in the main (built-in) dictionary, ignoring what the user typed. */
     boolean isValidMainDictionaryWord(final String word);
 
+    /** How common the word is in the main dictionary, 0 to 255; 0 if it is not there. */
+    int getMainDictionaryFrequency(final String word);
+
     boolean clearUserHistoryDictionary(final Context context);
 
     String dump(final Context context);

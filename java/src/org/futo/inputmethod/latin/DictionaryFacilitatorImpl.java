@@ -663,6 +663,13 @@ public class DictionaryFacilitatorImpl implements DictionaryFacilitator {
         return isValidWord(word, MAIN_DICTIONARY_ONLY);
     }
 
+    public int getMainDictionaryFrequency(final String word) {
+        if (TextUtils.isEmpty(word) || mDictionaryGroup.mLocale == null) return 0;
+        final Dictionary dictionary = mDictionaryGroup.getDict(Dictionary.TYPE_MAIN);
+        if (dictionary == null) return 0;
+        return Math.max(0, dictionary.getFrequency(word));
+    }
+
     private boolean isValidWord(final String word, final String[] dictionariesToCheck) {
         if (TextUtils.isEmpty(word)) {
             return false;

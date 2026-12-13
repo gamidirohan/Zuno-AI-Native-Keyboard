@@ -42,6 +42,7 @@ import org.futo.inputmethod.latin.NgramContext;
 import org.futo.inputmethod.latin.learning.LearnedWords;
 import org.futo.inputmethod.latin.learning.PersonalMemory;
 import org.futo.inputmethod.latin.utils.WordCase;
+import org.futo.inputmethod.latin.utils.MainDictionaryLookup;
 import org.futo.inputmethod.latin.RichInputConnection;
 import org.futo.inputmethod.latin.Suggest;
 import org.futo.inputmethod.latin.Suggest.OnGetSuggestedWordsCallback;
@@ -141,6 +142,7 @@ public final class InputLogic {
         mSuggest = new Suggest(dictionaryFacilitator);
         mDictionaryFacilitator = dictionaryFacilitator;
         LearnedWords.setDictionaryCheck(dictionaryFacilitator::isValidMainDictionaryWord);
+        MainDictionaryLookup.setFrequency(dictionaryFacilitator::getMainDictionaryFrequency);
     }
 
     /**
@@ -2461,7 +2463,13 @@ public final class InputLogic {
         LearnedWords.onWordCommitted(chosenWord, shouldLearnFromCorrections(settingsValues));
         // Remember how the user writes, word by word, in any language.
         if (shouldLearnFromCorrections(settingsValues)) {
-            PersonalMemory.learn(previousWordOf(ngramContext), chosenWord);
+            // A split correction ("that why") is two words.
+            String previousWord = previousWordOf(ngramContext);
+            for (final String word : chosenWord.split(" ")) {
+                if (word.isEmpty()) continue;
+                PersonalMemory.learn(previousWord, word);
+                previousWord = word;
+            }
         }
         if (DebugFlags.DEBUG_ENABLED) {
             long runTimeMillis = System.currentTimeMillis() - startTimeMillis;
