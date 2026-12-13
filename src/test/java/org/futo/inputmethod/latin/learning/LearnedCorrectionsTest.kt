@@ -59,8 +59,8 @@ class LearnedCorrectionsTest {
 
     @Test fun `delete then retype within the window records a replacement`() {
         val c = LearnedWordsCore()
-        assertNull(c.onWordDeleted("kr", 1_000))       // not an autocorrection
-        assertEquals("it", c.onWordCommitted("it", 3_000)!!.to)
+        assertFalse(c.onWordDeleted("kr", 1_000))      // not an autocorrection
+        assertEquals("it", c.onWordCommitted("it", 3_000)!!.correction!!.to)
         assertNull("used up", c.onWordCommitted("it", 4_000))
     }
 
@@ -73,8 +73,27 @@ class LearnedCorrectionsTest {
     @Test fun `deleting an autocorrection is a rejection, not a replacement`() {
         val c = LearnedWordsCore()
         c.onAutocorrected("enna", "Emma", 0)
-        assertEquals("enna", c.onWordDeleted("Emma", 10))
-        assertNull(c.onWordCommitted("enna", 20))
+        c.onWordDeleted("Emma", 10)
+        val r = c.onWordCommitted("enna", 20)!!
+        assertNull(r.correction)
+        assertEquals("enna", r.rejection!!.entry.word)
+    }
+
+    @Test fun `real words are never learned as typos`() {
+        val dictionary = setOf("the", "they", "in", "on")
+        val c = LearnedWordsCore { it in dictionary }
+        assertNull(c.recordReplacement("the", "they", 1))
+        assertNull(c.recordReplacement("in", "on", 1))
+        assertNull(c.recordReplacement("The", "They", 1))   // checked in lowercase too
+        assertNotNull(c.recordReplacement("kr", "it", 1))
+    }
+
+    @Test fun `corrections saved before the check are not applied to real words`() {
+        val c = LearnedWordsCore()
+        c.mergeJson("""{"corrections":[{"from":"in","to":"on","count":5,"lastMillis":1}]}""")
+        assertEquals("on", c.correctionFor("in"))
+        c.isDictionaryWord = { it == "in" }
+        assertNull(c.correctionFor("in"))
     }
 
     @Test fun `a kept word is never corrected`() {

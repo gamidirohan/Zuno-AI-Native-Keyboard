@@ -72,6 +72,8 @@ interface KeyboardManagerForAction {
     fun getThemeProvider(): DynamicThemeProvider
 
     fun sendCodePointEvent(codePoint: Int)
+    /** Like [sendCodePointEvent], marking a held key's repeats the way the keyboard does. */
+    fun sendCodePointEvent(codePoint: Int, isKeyRepeat: Boolean) = sendCodePointEvent(codePoint)
     fun sendKeyEvent(keyCode: Int, metaState: Int)
 
     fun cursorLeft(steps: Int, stepOverWords: Boolean, select: Boolean)

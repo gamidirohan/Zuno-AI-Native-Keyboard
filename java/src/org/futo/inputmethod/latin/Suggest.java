@@ -26,6 +26,7 @@ import org.futo.inputmethod.keyboard.Keyboard;
 import org.futo.inputmethod.latin.SuggestedWords.SuggestedWordInfo;
 import org.futo.inputmethod.latin.common.Constants;
 import org.futo.inputmethod.latin.learning.LearnedWords;
+import org.futo.inputmethod.latin.utils.AutocorrectRules;
 import org.futo.inputmethod.latin.common.StringUtils;
 import org.futo.inputmethod.latin.define.DebugFlags;
 import org.futo.inputmethod.latin.settings.SettingsValuesForSuggestion;
@@ -265,9 +266,15 @@ public final class Suggest {
                     SuggestedWordInfo.NOT_AN_INDEX /* indexOfTouchPointOfSecondWord */,
                     SuggestedWordInfo.NOT_A_CONFIDENCE /* autoCommitFirstWordConfidence */));
         }
-        final boolean willAutoCorrect = learnedCorrection != null
+        boolean willAutoCorrect = learnedCorrection != null
                 ? isCorrectionEnabled
                 : hasAutoCorrection && !isLearnedWord;
+        // Keep a texting "u" or "r" as typed instead of capitalising it.
+        if (willAutoCorrect && !suggestionsContainer.isEmpty()
+                && AutocorrectRules.isUnwantedCaseChange(typedWordString,
+                        suggestionsContainer.get(0).mWord)) {
+            willAutoCorrect = false;
+        }
 
         final SuggestedWordInfo typedWordInfo = new SuggestedWordInfo(typedWordString,
                 "" /* prevWordsContext */, SuggestedWordInfo.MAX_SCORE,

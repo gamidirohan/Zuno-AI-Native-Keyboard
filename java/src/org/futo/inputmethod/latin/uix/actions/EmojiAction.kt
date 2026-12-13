@@ -828,7 +828,8 @@ val EmojiAction = Action(
                         manager.sendCodePointEvent(Constants.CODE_SPACE)
                         manager.performHapticAndAudioFeedback(Constants.CODE_SPACE, view)
                     }, onBackspace = { isRepeated ->
-                        manager.sendCodePointEvent(Constants.CODE_DELETE)
+                        // Held down: send repeats like the keyboard's own backspace does.
+                        manager.sendCodePointEvent(Constants.CODE_DELETE, isRepeated)
                         if(!isRepeated) {
                             manager.performHapticAndAudioFeedback(Constants.CODE_DELETE, view)
                         }

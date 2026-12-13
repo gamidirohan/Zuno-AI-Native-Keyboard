@@ -139,6 +139,7 @@ public final class InputLogic {
         mInputLogicHandler = InputLogicHandler.NULL_HANDLER;
         mSuggest = new Suggest(dictionaryFacilitator);
         mDictionaryFacilitator = dictionaryFacilitator;
+        LearnedWords.setDictionaryCheck(dictionaryFacilitator::isValidMainDictionaryWord);
     }
 
     /**
@@ -350,6 +351,13 @@ public final class InputLogic {
         if (typedBeforePick != null && !suggestionInfo.isKindOf(SuggestedWordInfo.KIND_TYPED)
                 && shouldLearnFromCorrections(settingsValues)) {
             LearnedWords.onSuggestionPicked(typedBeforePick, suggestion);
+        }
+        // Tapping the word as typed when space would have autocorrected it: keep it as typed
+        // from now on (a Telugu or Hindi word in English letters, slang, a name).
+        if (typedBeforePick != null && suggestionInfo.isKindOf(SuggestedWordInfo.KIND_TYPED)
+                && suggestedWords.mWillAutoCorrect && !suggestedWords.isPrediction()
+                && shouldLearnFromCorrections(settingsValues)) {
+            LearnedWords.onTypedWordPicked(typedBeforePick);
         }
 
         commitChosenWord(settingsValues, suggestion, LastComposedWord.COMMIT_TYPE_MANUAL_PICK,
@@ -1231,8 +1239,10 @@ public final class InputLogic {
                     int lengthToDelete =
                             Character.isSupplementaryCodePoint(codePointBeforeCursor) ? 2 : 1;
 
-                    // Handle emoji sequences (flags, etc)
-                    CharSequence textBeforeCursor = mConnection.getTextBeforeCursor(deleteWholeWords ? 48 : 8, 0);
+                    // Handle emoji sequences (flags, skin tones, families). Long enough for the
+                    // longest emoji sequences, which are more than 8 UTF-16 chars.
+                    CharSequence textBeforeCursor = mConnection.getTextBeforeCursor(
+                            deleteWholeWords ? 48 : GRAPHEME_LOOKBACK_CHARS, 0);
                     if (textBeforeCursor != null && textBeforeCursor.length() > 0) {
                         BreakIterator breakIterator;
 
@@ -1264,11 +1274,10 @@ public final class InputLogic {
                         // the previous word, and will lose it after next deletion.
                         hasUnlearnedWordBeingDeleted |= unlearnWordBeingDeleted(
                                 inputTransaction.mSettingsValues, currentKeyboardScriptId);
-                        final int codePointBeforeCursorToDeleteAgain =
-                                mConnection.getCodePointBeforeCursor();
-                        if (codePointBeforeCursorToDeleteAgain != Constants.NOT_A_CODE) {
-                            final int lengthToDeleteAgain = Character.isSupplementaryCodePoint(
-                                    codePointBeforeCursorToDeleteAgain) ? 2 : 1;
+                        // Delete a whole character again, not one code point: deleting half an
+                        // emoji leaves a broken symbol (a lone skin tone or a plain heart).
+                        final int lengthToDeleteAgain = lengthOfLastCharacterBeforeCursor();
+                        if (lengthToDeleteAgain > 0) {
                             mConnection.deleteTextBeforeCursor(lengthToDeleteAgain);
                             totalDeletedLength += lengthToDeleteAgain;
                         }
@@ -1295,6 +1304,26 @@ public final class InputLogic {
                         false /* forStartInput */, currentKeyboardScriptId);
             }
         }
+    }
+
+    private static final int GRAPHEME_LOOKBACK_CHARS = 32;
+
+    /**
+     * Length in UTF-16 chars of the character (grapheme) before the cursor, so an emoji made of
+     * several code points is deleted in one go. 0 if there is nothing before the cursor.
+     */
+    private int lengthOfLastCharacterBeforeCursor() {
+        final CharSequence before = mConnection.getTextBeforeCursor(GRAPHEME_LOOKBACK_CHARS, 0);
+        if (before == null || before.length() == 0) {
+            final int codePoint = mConnection.getCodePointBeforeCursor();
+            if (codePoint == Constants.NOT_A_CODE) return 0;
+            return Character.isSupplementaryCodePoint(codePoint) ? 2 : 1;
+        }
+        final BreakIterator breakIterator = BreakIterator.getCharacterInstance();
+        breakIterator.setText(before.toString());
+        final int end = breakIterator.last();
+        final int start = breakIterator.previous();
+        return start == BreakIterator.DONE ? 1 : end - start;
     }
 
     String getWordAtCursor(final SettingsValues settingsValues, final int currentKeyboardScriptId) {
@@ -1329,11 +1358,8 @@ public final class InputLogic {
             if (!TextUtils.isEmpty(wordBeingDeleted)) {
                 unlearnWord(wordBeingDeleted, settingsValues, Constants.EVENT_BACKSPACE);
 
-                // Deleting a word that was just autocorrected counts as rejecting the correction.
-                final String rejectedTypedWord = LearnedWords.onWordDeleted(wordBeingDeleted);
-                if (rejectedTypedWord != null && shouldLearnFromCorrections(settingsValues)) {
-                    LearnedWords.onAutocorrectRejected(rejectedTypedWord);
-                }
+                // Lets learning tell a rejected autocorrection from an ordinary edit.
+                LearnedWords.onWordDeleted(wordBeingDeleted);
                 return true;
             }
         }
@@ -1886,10 +1912,8 @@ public final class InputLogic {
                     Constants.EVENT_REVERT);
         }
         // The user undid an autocorrection: remember the word they typed.
-        LearnedWords.clearPendingAutocorrection();
-        if (shouldLearnFromCorrections(inputTransaction.mSettingsValues)) {
-            LearnedWords.onAutocorrectRejected(originallyTypedWordString);
-        }
+        LearnedWords.onAutocorrectReverted(originallyTypedWordString,
+                shouldLearnFromCorrections(inputTransaction.mSettingsValues));
         final String stringToCommit = originallyTypedWord +
                 (usePhantomSpace ? "" : separatorString);
         final SpannableString textToCommit = new SpannableString(stringToCommit);
@@ -2414,9 +2438,7 @@ public final class InputLogic {
         // Add the word to the user history dictionary
         performAdditionToUserHistoryDictionary(settingsValues, chosenWord, ngramContext, importance);
         // If the user just deleted a word, this may be what they typed instead of it.
-        if (shouldLearnFromCorrections(settingsValues)) {
-            LearnedWords.onWordCommitted(chosenWord);
-        }
+        LearnedWords.onWordCommitted(chosenWord, shouldLearnFromCorrections(settingsValues));
         if (DebugFlags.DEBUG_ENABLED) {
             long runTimeMillis = System.currentTimeMillis() - startTimeMillis;
             Log.d(TAG, "commitChosenWord() : " + runTimeMillis + " ms to run "

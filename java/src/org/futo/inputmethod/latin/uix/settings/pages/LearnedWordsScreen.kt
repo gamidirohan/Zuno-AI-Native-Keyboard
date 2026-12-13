@@ -56,14 +56,17 @@ fun LearnedWordsScreen(navController: NavHostController = rememberNavController(
         ScreenTitle("Learned Words", showBack = true, navController)
 
         Tip(
-            "Words you keep: when autocorrect changes a word and you undo it with backspace, " +
-                    "or delete the corrected word within a minute, the keyboard remembers the " +
-                    "word you typed and stops correcting it. After the second time it is also " +
+            "Words you keep: when autocorrect is about to change a word and you tap the word " +
+                    "as you typed it, or it changes the word and you undo it with backspace, " +
+                    "the keyboard remembers the word you typed and stops correcting it. " +
+                    "Deleting the corrected word and typing yours again also counts. If you undo " +
+                    "and then fix the word yourself, nothing is learned. After the second time it is also " +
                     "added to your personal dictionary so it shows up in suggestions. This helps " +
                     "with Telugu, Hindi or Tamil typed in English letters, names and slang.\n\n" +
                     "Your typos: when you delete a word and type a similar one instead, or tap a " +
                     "suggestion in place of what you typed (\"kr\" -> \"it\"), the keyboard " +
-                    "learns it. After the second time, it corrects that typo for you."
+                    "learns it. After the second time, it corrects that typo for you. Real " +
+                    "dictionary words are never learned as typos."
         )
 
         SettingToggleSharedPrefs(

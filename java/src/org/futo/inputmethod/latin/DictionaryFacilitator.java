@@ -167,6 +167,9 @@ public interface DictionaryFacilitator {
 
     boolean isValidSuggestionWord(final String word);
 
+    /** True if the word is in the main (built-in) dictionary, ignoring what the user typed. */
+    boolean isValidMainDictionaryWord(final String word);
+
     boolean clearUserHistoryDictionary(final Context context);
 
     String dump(final Context context);

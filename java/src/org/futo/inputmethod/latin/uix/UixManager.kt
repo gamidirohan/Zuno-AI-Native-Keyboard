@@ -273,9 +273,13 @@ class UixActionKeyboardManager(val uixManager: UixManager, val latinIME: LatinIM
     }
 
     override fun sendCodePointEvent(codePoint: Int) {
+        sendCodePointEvent(codePoint, false)
+    }
+
+    override fun sendCodePointEvent(codePoint: Int, isKeyRepeat: Boolean) {
         latinIME.latinIMELegacy.onCodeInput(codePoint,
             Constants.NOT_A_COORDINATE,
-            Constants.NOT_A_COORDINATE, false)
+            Constants.NOT_A_COORDINATE, isKeyRepeat)
     }
 
     override fun sendKeyEvent(keyCode: Int, metaState: Int) {

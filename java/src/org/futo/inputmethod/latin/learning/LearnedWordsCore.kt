@@ -46,13 +46,24 @@ private data class LearnedData(
  * caller serialises access.
  *
  * Rules:
- * - Undoing an autocorrection (backspace straight after it), or deleting the corrected word
- *   within [DELETE_WINDOW_MILLIS], counts as one rejection of the word the user typed.
+ * - A rejection of an autocorrection is one of:
+ *   - undoing it with backspace straight after it ([onAutocorrectReverted]). If the user then
+ *     backspaces into the restored word to fix it, the rejection is taken back;
+ *   - tapping the word as typed in the suggestion bar instead of the correction
+ *     ([onTypedWordPicked]);
+ *   - deleting the corrected word while it is still the last word, then typing the original
+ *     word again and keeping it ([onWordDeleted], then [onWordCommitted]).
+ *   Deleting text for other reasons (rewriting a sentence) is not a rejection.
  * - After [STOP_AUTOCORRECT_AFTER] rejections the word is no longer autocorrected.
  * - After [SAVE_TO_DICTIONARY_AFTER] rejections it should be added to the personal dictionary,
- *   which makes it appear in suggestions; [recordRejection] reports when that point is reached.
+ *   which makes it appear in suggestions; [RejectionResult] reports when that point is reached.
+ * - A personal typo is only learned when the mistyped word is not a dictionary word, so a
+ *   real word ("the", "in") is never turned into another one ("they", "on").
  */
-class LearnedWordsCore {
+class LearnedWordsCore(
+    /** True if the word is in the main dictionary. Set by the keyboard; tests may replace it. */
+    @Volatile var isDictionaryWord: (String) -> Boolean = { false }
+) {
     private val words = LinkedHashMap<String, LearnedWord>()
     private val corrections = LinkedHashMap<String, LearnedCorrection>()
 
@@ -66,6 +77,17 @@ class LearnedWordsCore {
     private var lastTyped: String? = null
     private var lastCorrectedTo: String? = null
     private var lastCorrectedAtMillis = 0L
+
+    // The user deleted the latest autocorrection: if they now type the original word again and
+    // keep it, that is a rejection.
+    private var retypeWord: String? = null
+    private var retypeAtMillis = 0L
+
+    // The latest undo of an autocorrection, so it can be taken back if the user then edits the
+    // restored word (it was a typo after all).
+    private var revertKey: String? = null
+    private var revertPrevious: LearnedWord? = null
+    private var revertAtMillis = 0L
 
     /** True if autocorrect should leave this typed word alone. */
     fun isKept(typed: String): Boolean =
@@ -87,7 +109,18 @@ class LearnedWordsCore {
         if (isKept(typed)) return null
         val entry = corrections[key(typed)] ?: return null
         if (entry.count < APPLY_CORRECTION_AFTER) return null
+        // Also covers corrections learned before this check existed.
+        if (isKnownWord(typed)) return null
         return matchCase(typed, entry.to)
+    }
+
+    private fun isKnownWord(word: String): Boolean {
+        val w = word.trim()
+        return try {
+            isDictionaryWord(w) || isDictionaryWord(w.lowercase(Locale.ROOT))
+        } catch (e: Exception) {
+            false
+        }
     }
 
     /**
@@ -99,6 +132,7 @@ class LearnedWordsCore {
         val b = to.trim()
         if (!isLearnable(a) || !isLearnable(b)) return null
         if (key(a) == key(b) || !isPlausibleTypo(a, b)) return null
+        if (isKnownWord(a)) return null
 
         val k = key(a)
         val previous = corrections.remove(k)
@@ -110,16 +144,68 @@ class LearnedWordsCore {
         return entry
     }
 
+    /** What [onWordCommitted] learned, if anything. */
+    data class CommitResult(
+        val correction: LearnedCorrection? = null,
+        val rejection: RejectionResult? = null
+    )
+
     /**
-     * Call for every word the keyboard commits. If the user deleted a word shortly before, the
-     * committed word is taken as its replacement. Returns the updated correction, if any.
+     * Call for every word the keyboard commits, before [onAutocorrected] for that word. With
+     * [learn] false (incognito fields, learning turned off) pending state is only cleared.
+     * - If the user deleted the latest autocorrection and has now typed the original word
+     *   again, that is a rejection.
+     * - If the user deleted some other word shortly before, the committed word is taken as its
+     *   replacement (a personal typo).
      */
-    fun onWordCommitted(committed: String, nowMillis: Long): LearnedCorrection? {
+    fun onWordCommitted(committed: String, nowMillis: Long, learn: Boolean = true): CommitResult? {
+        // A newer word: earlier autocorrections and undos are settled.
+        clearPendingAutocorrection()
+        revertKey = null
+        revertPrevious = null
+
+        val retype = retypeWord
+        retypeWord = null
+        if (!learn) {
+            deletedWord = null
+            return null
+        }
+        if (retype != null && nowMillis - retypeAtMillis <= REPLACE_WINDOW_MILLIS
+                && key(retype) == key(committed)) {
+            deletedWord = null
+            return recordRejection(committed, nowMillis)?.let { CommitResult(rejection = it) }
+        }
+
         val deleted = deletedWord ?: return null
         val recent = nowMillis - deletedAtMillis <= REPLACE_WINDOW_MILLIS
         deletedWord = null
         if (!recent) return null
-        return recordReplacement(deleted, committed, nowMillis)
+        return recordReplacement(deleted, committed, nowMillis)?.let { CommitResult(correction = it) }
+    }
+
+    /**
+     * The user pressed backspace straight after an autocorrection of [typed], which put [typed]
+     * back. Counts as a rejection at once; [onWordDeleted] takes it back if the user then
+     * edits the word.
+     */
+    fun onAutocorrectReverted(typed: String, nowMillis: Long): RejectionResult? {
+        clearPendingAutocorrection()
+        retypeWord = null
+        val k = key(typed)
+        val previous = words[k]
+        val result = recordRejection(typed, nowMillis) ?: return null
+        revertKey = k
+        revertPrevious = previous
+        revertAtMillis = nowMillis
+        return result
+    }
+
+    /** The user tapped [typed], as typed, in the suggestion bar instead of the autocorrection. */
+    fun onTypedWordPicked(typed: String, nowMillis: Long): RejectionResult? {
+        clearPendingAutocorrection()
+        retypeWord = null
+        deletedWord = null
+        return recordRejection(typed, nowMillis)
     }
 
     fun removeCorrection(from: String): Boolean = corrections.remove(key(from)) != null
@@ -133,7 +219,7 @@ class LearnedWordsCore {
     /** Records that the user rejected an autocorrection of [typed]. Null if the word is ignored. */
     fun recordRejection(typed: String, nowMillis: Long): RejectionResult? {
         val word = typed.trim()
-        if (!isLearnable(word)) return null
+        if (!isKeepable(word)) return null
 
         val k = key(word)
         val previous = words.remove(k)
@@ -156,28 +242,45 @@ class LearnedWordsCore {
     }
 
     /**
-     * Call when the user starts deleting a whole word with backspace. Returns the word the user
-     * had originally typed if [deleted] is the result of the most recent autocorrection, made
-     * within [DELETE_WINDOW_MILLIS]; otherwise null.
+     * Call when backspace reaches the end of a word; [deleted] is the word now before the
+     * cursor. Returns true if a learned word was taken back (so the list changed).
+     * - If the user is editing a word they just restored with an undo ([deleted] is the start
+     *   of it), the undo was not a rejection after all: it is taken back.
+     * - If [deleted] is the latest autocorrection and no word was committed since, wait for the
+     *   user to retype the original word (see [onWordCommitted]).
+     * - Otherwise remember the word, in case the user now types a fix for it.
      */
-    fun onWordDeleted(deleted: String, nowMillis: Long): String? {
+    fun onWordDeleted(deleted: String, nowMillis: Long): Boolean {
+        val word = deleted.trim()
+        val reverted = revertKey
+        if (reverted != null && nowMillis - revertAtMillis <= REVERT_EDIT_WINDOW_MILLIS
+                && word.isNotEmpty() && word.length < reverted.length
+                && reverted.startsWith(key(word))) {
+            val previous = revertPrevious
+            if (previous == null) words.remove(reverted) else words[reverted] = previous
+            revertKey = null
+            revertPrevious = null
+            return true
+        }
+
         val typed = lastTyped
         val correctedTo = lastCorrectedTo
         val isLatestAutocorrection = typed != null && correctedTo != null
                 && nowMillis - lastCorrectedAtMillis <= DELETE_WINDOW_MILLIS
-                && deleted.trim() == correctedTo
+                && word == correctedTo
         if (isLatestAutocorrection) {
             clearPendingAutocorrection()
-            return typed
+            retypeWord = typed
+            retypeAtMillis = nowMillis
+            return false
         }
         if (nowMillis - lastCorrectedAtMillis > DELETE_WINDOW_MILLIS) clearPendingAutocorrection()
 
-        // Not an autocorrection: remember the word, in case the user now types a fix for it.
-        if (isLearnable(deleted.trim())) {
-            deletedWord = deleted.trim()
+        if (isLearnable(word)) {
+            deletedWord = word
             deletedAtMillis = nowMillis
         }
-        return null
+        return false
     }
 
     fun clearPendingAutocorrection() {
@@ -192,6 +295,9 @@ class LearnedWordsCore {
         words.clear()
         corrections.clear()
         deletedWord = null
+        retypeWord = null
+        revertKey = null
+        revertPrevious = null
         clearPendingAutocorrection()
     }
 
@@ -217,7 +323,7 @@ class LearnedWordsCore {
         val saved = data.words
         // Oldest first, so the newest capitalization wins.
         saved.sortedBy { it.lastRejectedMillis }.forEach { entry ->
-            if (!isLearnable(entry.word) || entry.rejections <= 0) return@forEach
+            if (!isKeepable(entry.word) || entry.rejections <= 0) return@forEach
             val k = key(entry.word)
             val current = words[k]
             words[k] = if (current == null) entry else current.copy(
@@ -260,6 +366,8 @@ class LearnedWordsCore {
         const val REPLACE_WINDOW_MILLIS = 30_000L
         const val SAVE_TO_DICTIONARY_AFTER = 2
         const val DELETE_WINDOW_MILLIS = 60_000L
+        /** How long after an undo backspacing into the restored word takes the undo back. */
+        const val REVERT_EDIT_WINDOW_MILLIS = 30_000L
         const val MAX_WORDS = 500
         private const val MAX_WORD_LENGTH = 48
 
@@ -278,6 +386,13 @@ class LearnedWordsCore {
             if (!last.isLetter() && !isMark(last)) return false
             return word.all { it.isLetter() || isMark(it) || it == '\'' || it == '-' }
         }
+
+        /**
+         * Words that can be kept as typed: anything [isLearnable], plus single letters, so a
+         * texting "u" or "r" can be kept too.
+         */
+        fun isKeepable(word: String): Boolean =
+            (word.length == 1 && word[0].isLetter()) || isLearnable(word)
 
         private val json = Json { ignoreUnknownKeys = true }
 

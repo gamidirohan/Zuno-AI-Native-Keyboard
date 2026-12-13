@@ -30,7 +30,7 @@ class LearnedWordsCoreTest {
 
     @Test fun `non words are ignored`() {
         val c = LearnedWordsCore()
-        for (w in listOf("a", "", " ", "abc123", "www.x.com", "hi there", "1990", "ok!", "-ab", "ab-", "'ab")) {
+        for (w in listOf("", " ", "1", "?", "abc123", "www.x.com", "hi there", "1990", "ok!", "-ab", "ab-", "'ab")) {
             assertNull("should ignore '$w'", c.recordRejection(w, 1))
         }
         assertNotNull(c.recordRejection("don't", 1))
@@ -41,35 +41,120 @@ class LearnedWordsCoreTest {
         assertNotNull(c.recordRejection("नमस्ते", 1))  // Hindi, with a virama
         assertNotNull(c.recordRejection("என்ன", 1))    // Tamil
         assertNull(c.recordRejection("\u0947ab", 1))   // cannot start with a vowel sign
+        assertNotNull(c.recordRejection("u", 1))       // texting "u" can be kept
+        assertTrue(c.isKept("u"))
     }
 
-    @Test fun `deleting the latest autocorrection within the window rejects it`() {
+    @Test fun `deleting the latest autocorrection and retyping the word rejects it`() {
         val c = LearnedWordsCore()
         c.onAutocorrected("enna", "Emma", 10_000)
-        assertNull("other word", c.onWordDeleted("hello", 11_000))
-        assertEquals("enna", c.onWordDeleted("Emma", 12_000))
-        assertNull("used up", c.onWordDeleted("Emma", 13_000))
+        assertFalse(c.onWordDeleted("Emma", 12_000))
+        assertFalse("not yet", c.isKept("enna"))
+        val r = c.onWordCommitted("enna", 14_000)!!
+        assertEquals("enna", r.rejection!!.entry.word)
+        assertNull(r.correction)
+        assertTrue(c.isKept("enna"))
+    }
+
+    @Test fun `deleting an autocorrection and typing something else is not a rejection`() {
+        val c = LearnedWordsCore()
+        c.onAutocorrected("helo", "hello", 0)
+        c.onWordDeleted("hello", 100)
+        assertNull(c.onWordCommitted("hi", 200)?.rejection)
+        assertFalse(c.isKept("helo"))
+    }
+
+    @Test fun `rewriting a sentence does not reject earlier autocorrections`() {
+        val c = LearnedWordsCore()
+        c.onWordCommitted("hello", 0)
+        c.onAutocorrected("helo", "hello", 0)
+        c.onWordCommitted("world", 100)          // a later word: "hello" is settled
+        c.onWordDeleted("world", 200)
+        c.onWordDeleted("hello", 300)
+        assertNull(c.onWordCommitted("helo", 400)?.rejection)
+        assertFalse(c.isKept("helo"))
     }
 
     @Test fun `deleting after the window does nothing`() {
         val c = LearnedWordsCore()
         c.onAutocorrected("enna", "Emma", 0)
-        assertNull(c.onWordDeleted("Emma", LearnedWordsCore.DELETE_WINDOW_MILLIS + 1))
+        c.onWordDeleted("Emma", LearnedWordsCore.DELETE_WINDOW_MILLIS + 1)
+        assertNull(c.onWordCommitted("enna", LearnedWordsCore.DELETE_WINDOW_MILLIS + 2)?.rejection)
     }
 
     @Test fun `only the most recent autocorrection is tracked`() {
         val c = LearnedWordsCore()
         c.onAutocorrected("nenu", "menu", 0)
         c.onAutocorrected("enna", "Emma", 100)
-        assertNull(c.onWordDeleted("menu", 200))
-        assertEquals("enna", c.onWordDeleted("Emma", 300))
+        c.onWordDeleted("menu", 200)
+        assertNull(c.onWordCommitted("nenu", 250)?.rejection)
+        c.onAutocorrected("enna", "Emma", 300)
+        c.onWordDeleted("Emma", 400)
+        assertNotNull(c.onWordCommitted("enna", 500)?.rejection)
+    }
+
+    @Test fun `undo counts at once`() {
+        val c = LearnedWordsCore()
+        c.onAutocorrected("vastanu", "vastness", 0)
+        assertNotNull(c.onAutocorrectReverted("vastanu", 10))
+        assertTrue(c.isKept("vastanu"))
+    }
+
+    @Test fun `undo is taken back if the user then fixes the word`() {
+        val c = LearnedWordsCore()
+        c.onAutocorrectReverted("helo", 10)
+        assertTrue(c.isKept("helo"))
+        assertTrue(c.onWordDeleted("hel", 20))   // backspaced into the restored word
+        assertFalse(c.isKept("helo"))
+        assertNull(c.get("helo"))
+    }
+
+    @Test fun `taking back an undo restores the earlier count`() {
+        val c = LearnedWordsCore()
+        c.recordRejection("ra", 1)
+        c.onAutocorrectReverted("ra", 10)
+        assertEquals(2, c.get("ra")!!.rejections)
+        c.onWordDeleted("r", 20)
+        assertEquals(1, c.get("ra")!!.rejections)
+    }
+
+    @Test fun `deleting only the punctuation after an undo keeps it`() {
+        val c = LearnedWordsCore()
+        c.onAutocorrectReverted("ra", 10)
+        assertFalse(c.onWordDeleted("ra", 20))   // "ra," -> "ra": the word is untouched
+        assertTrue(c.isKept("ra"))
+    }
+
+    @Test fun `an undo is final once the next word is typed`() {
+        val c = LearnedWordsCore()
+        c.onAutocorrectReverted("ra", 10)
+        c.onWordCommitted("ikkada", 20)
+        assertFalse(c.onWordDeleted("r", 30))
+        assertTrue(c.isKept("ra"))
+    }
+
+    @Test fun `tapping the word as typed keeps it`() {
+        val c = LearnedWordsCore()
+        assertNotNull(c.onTypedWordPicked("cheppu", 10))
+        assertTrue(c.isKept("cheppu"))
+        assertNull("no double count", c.onWordCommitted("cheppu", 20)?.rejection)
+        assertEquals(1, c.get("cheppu")!!.rejections)
+    }
+
+    @Test fun `nothing is learned when learning is off`() {
+        val c = LearnedWordsCore()
+        c.onAutocorrected("enna", "Emma", 0)
+        c.onWordDeleted("Emma", 10)
+        assertNull(c.onWordCommitted("enna", 20, learn = false))
+        assertFalse(c.isKept("enna"))
     }
 
     @Test fun `clearing pending stops a double count after an undo`() {
         val c = LearnedWordsCore()
         c.onAutocorrected("enna", "Emma", 0)
         c.clearPendingAutocorrection()
-        assertNull(c.onWordDeleted("Emma", 10))
+        c.onWordDeleted("Emma", 10)
+        assertNull(c.onWordCommitted("enna", 20)?.rejection)
     }
 
     @Test fun `json round trip and merge adds counts`() {
@@ -116,6 +201,6 @@ class LearnedWordsCoreTest {
         c.onAutocorrected("x", "y", 3)
         c.clear()
         assertTrue(c.all().isEmpty())
-        assertNull(c.onWordDeleted("y", 4))
+        assertFalse(c.onWordDeleted("y", 4))
     }
 }
