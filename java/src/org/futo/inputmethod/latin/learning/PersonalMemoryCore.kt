@@ -118,6 +118,50 @@ class PersonalMemoryCore {
     }
 
     /**
+     * Looks back at the previous word once the next one is known, like SwiftKey. The user
+     * typed [typed], the keyboard committed [committed], and [candidates] were the suggestions
+     * for it; now [next] follows. Returns the index of a candidate the user often writes before
+     * [next] ("tgats" became "that'd", but "that's why" is a usual phrase), or -1 to leave it.
+     *
+     * A correctly spelled word that was left as typed is never changed, nor is a word the user
+     * writes often, unless they have never written it before [next] and the candidate is a
+     * phrase they use. The candidate must be a plausible typo of what was typed.
+     */
+    fun revisePrevious(
+        typed: String,
+        committed: String,
+        candidates: List<String>,
+        next: String,
+        typedIsDictionaryWord: Boolean
+    ): Int {
+        val typedKey = normalise(typed) ?: return -1
+        val committedKey = normalise(committed) ?: return -1
+        if (normalise(next) == null) return -1
+        val leftAsTyped = typedKey == committedKey
+        if (leftAsTyped && typedIsDictionaryWord) return -1
+
+        val committedAfter = bigram(committed, next)
+        val typedAfter = bigram(typed, next)
+        if (leftAsTyped && isPersonalWord(typed) && typedAfter > 0) return -1
+
+        var bestIndex = -1
+        var bestCount = 0
+        candidates.take(MAX_CANDIDATES).forEachIndexed { i, candidate ->
+            val key = normalise(candidate) ?: return@forEachIndexed
+            if (key == committedKey || key == typedKey) return@forEachIndexed
+            if (!LearnedWordsCore.isPlausibleTypo(typed, candidate)) return@forEachIndexed
+            val count = bigram(candidate, next)
+            if (count > bestCount) {
+                bestCount = count
+                bestIndex = i
+            }
+        }
+        if (bestIndex < 0 || bestCount < CONTEXT_MIN) return -1
+        if (bestCount <= committedAfter || bestCount <= typedAfter) return -1
+        return bestIndex
+    }
+
+    /**
      * Index of a candidate (after the first) that the user writes often while they have never
      * written the first, and that is at least as close to [typed]: "tgats" becomes "that's",
      * which the user writes all the time, rather than "that'd". Null if there is none.

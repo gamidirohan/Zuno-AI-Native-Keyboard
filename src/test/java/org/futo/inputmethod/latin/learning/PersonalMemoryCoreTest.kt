@@ -107,6 +107,51 @@ class PersonalMemoryCoreTest {
         assertEquals(Decision.NoChange, m.decide(null, "tgat", listOf("that", "thanks"), true, false))
     }
 
+    @Test fun `the next word fixes a wrong autocorrection`() {
+        val m = PersonalMemoryCore()
+        write(m, "that's why", times = 2)
+        assertEquals(1, m.revisePrevious("tgats", "that'd", listOf("that'd", "that's"), "why", false))
+    }
+
+    @Test fun `the next word fixes a word left uncorrected`() {
+        val m = PersonalMemoryCore()
+        write(m, "em chestunnav ra", times = 2)
+        assertEquals(0, m.revisePrevious("chestunav", "chestunav", listOf("chestunnav"), "ra", false))
+    }
+
+    @Test fun `no fix without a familiar phrase`() {
+        val m = PersonalMemoryCore()
+        write(m, "that's why")                      // only once
+        assertEquals(-1, m.revisePrevious("tgats", "that'd", listOf("that'd", "that's"), "why", false))
+        assertEquals(-1, PersonalMemoryCore().revisePrevious("tgats", "that'd", listOf("that's"), "why", false))
+    }
+
+    @Test fun `a correctly spelled word is never changed`() {
+        val m = PersonalMemoryCore()
+        write(m, "they said", times = 5)
+        assertEquals(-1, m.revisePrevious("the", "the", listOf("they"), "said", true))
+    }
+
+    @Test fun `the committed word already fits`() {
+        val m = PersonalMemoryCore()
+        write(m, "that's why", times = 2)
+        write(m, "that'd why", times = 3)
+        assertEquals(-1, m.revisePrevious("tgats", "that'd", listOf("that'd", "that's"), "why", false))
+    }
+
+    @Test fun `only plausible typos replace the word`() {
+        val m = PersonalMemoryCore()
+        write(m, "because why", times = 3)
+        assertEquals(-1, m.revisePrevious("tgats", "that'd", listOf("because"), "why", false))
+    }
+
+    @Test fun `a word you use in this phrase is kept`() {
+        val m = PersonalMemoryCore()
+        write(m, "ra why", times = 3)
+        write(m, "are why", times = 5)
+        assertEquals(-1, m.revisePrevious("ra", "ra", listOf("are"), "why", false))
+    }
+
     @Test fun `unlearn only takes back recent counts`() {
         val m = PersonalMemoryCore()
         m.learn("em", "chestnut", 0)

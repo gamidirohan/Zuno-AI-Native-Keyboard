@@ -54,6 +54,7 @@ Open it from the **sparkle button** on the toolbar, or **long-press the emoji bu
 - **Your typos.** Delete a word and retype it, or tap a suggestion instead, and Zuno learns the pair (`kr → it`, `whys → why's`). From then on, it fixes that typo for you. Real dictionary words are never learned as typos, so `the` never turns into `they`.
 - **Your writing.** Zuno remembers the words you write and which word you usually put after which, in any language: English, Telugu, Tamil or Hindi typed in English letters all count. Words you write often stop being autocorrected away, and when a typo could be several words, the one that fits your usual phrase wins. It learns from every word as you type, with no training step.
 - **Texting the way you text.** Stretched words (`heyyyy`, `sooo`) and short forms (`u`, `wtvr`, `stfu`, `idk`) are left alone, the word after `...` is not capitalised, and two words typed together when your thumb hits <kbd>n</kbd> or <kbd>b</kbd> instead of space are split (`thatnwhy` → `that why`).
+- **Fixes the previous word.** Once you type the next word, Zuno looks back: if `tgats` became `that'd` but you usually write `that's why`, typing `why` changes it to `that's`. Press backspace straight away to put it back.
 - Everything it learns is listed under **Settings → Text Prediction → Learned Words**, where you can edit it. Nothing is learned in password or incognito fields.
 
 ### Nothing-inspired design

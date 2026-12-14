@@ -40,6 +40,7 @@ import org.futo.inputmethod.latin.LastComposedWord;
 import org.futo.inputmethod.latin.LatinIMELegacy;
 import org.futo.inputmethod.latin.NgramContext;
 import org.futo.inputmethod.latin.learning.LearnedWords;
+import org.futo.inputmethod.latin.learning.LearnedWordsCore;
 import org.futo.inputmethod.latin.learning.PersonalMemory;
 import org.futo.inputmethod.latin.utils.WordCase;
 import org.futo.inputmethod.latin.utils.MainDictionaryLookup;
@@ -107,6 +108,48 @@ public final class InputLogic {
     // Keeps track of most recently inserted text (multi-character key) for reverting
     private String mEnteredText;
 
+    /** The last committed word, so the next word can fix it (see {@link #revisePreviousWord}). */
+    private static final class CommittedWord {
+        final String mTyped;
+        final String mCommitted;
+        final String mPreviousWord;
+        final ArrayList<String> mCandidates;
+        final boolean mRevisable;
+        final long mTimeMillis;
+
+        CommittedWord(final String typed, final String committed, final String previousWord,
+                final ArrayList<String> candidates, final boolean revisable) {
+            mTyped = typed;
+            mCommitted = committed;
+            mPreviousWord = previousWord;
+            mCandidates = candidates;
+            mRevisable = revisable;
+            mTimeMillis = System.currentTimeMillis();
+        }
+    }
+
+    /** A previous word that was just fixed; backspace straight away puts it back. */
+    private static final class Revision {
+        final String mOriginal;
+        final String mTyped;
+        final String mRevised;
+        final String mNext;
+        final String mPreviousWord;
+
+        Revision(final String original, final String typed, final String revised,
+                final String next, final String previousWord) {
+            mOriginal = original;
+            mTyped = typed;
+            mRevised = revised;
+            mNext = next;
+            mPreviousWord = previousWord;
+        }
+    }
+
+    private static final long REVISE_WINDOW_MILLIS = 60_000L;
+    private CommittedWord mLastCommittedWord;
+    private Revision mPendingRevision;
+
     // TODO: This boolean is persistent state and causes large side effects at unexpected times.
     // Find a way to remove it for readability.
     private boolean mIsAutoCorrectionIndicatorOn;
@@ -155,6 +198,8 @@ public final class InputLogic {
      */
     public void startInput(final String combiningSpec, final SettingsValues settingsValues) {
         mEnteredText = null;
+        mLastCommittedWord = null;
+        mPendingRevision = null;
         mWordBeingCorrectedByCursor = null;
         mConnection.onStartInput();
         if (!mWordComposer.getTypedWord().isEmpty()) {
@@ -254,6 +299,7 @@ public final class InputLogic {
         final InputTransaction inputTransaction = new InputTransaction(settingsValues, event,
                 SystemClock.uptimeMillis(), mSpaceState,
                 getActualCapsMode(settingsValues, keyboardShiftMode));
+        mPendingRevision = null;
         mConnection.beginBatchEdit();
         if (mWordComposer.isComposingWord()) {
             commitCurrentAutoCorrection(settingsValues, rawText, handler);
@@ -307,6 +353,7 @@ public final class InputLogic {
         final Event event = Event.createSuggestionPickedEvent(suggestionInfo);
         final InputTransaction inputTransaction = new InputTransaction(settingsValues,
                 event, SystemClock.uptimeMillis(), mSpaceState, keyboardShiftState);
+        mPendingRevision = null;
         // Manual pick affects the contents of the editor, so we take note of this. It's important
         // for the sequence of language switching.
         inputTransaction.setDidAffectContents();
@@ -484,6 +531,8 @@ public final class InputLogic {
             @Nonnull final Event event, final int keyboardShiftMode,
             final int currentKeyboardScriptId, final LatinIMELegacy.UIHandler handler) {
         mWordBeingCorrectedByCursor = null;
+        // Only the very next backspace can undo a fix of the previous word.
+        if (event.mKeyCode != Constants.CODE_DELETE) mPendingRevision = null;
         final Event processedEvent = mWordComposer.processEvent(event);
         final InputTransaction inputTransaction = new InputTransaction(settingsValues,
                 processedEvent, SystemClock.uptimeMillis(), mSpaceState,
@@ -1080,6 +1129,13 @@ public final class InputLogic {
                 ? InputTransaction.SHIFT_UPDATE_LATER : InputTransaction.SHIFT_UPDATE_NOW;
         inputTransaction.requireShiftUpdate(shiftUpdateKind);
 
+        if (undoRevision(inputTransaction.mSettingsValues)) {
+            inputTransaction.setRequiresUpdateSuggestions();
+            return;
+        }
+        // Editing text: the previous word is no longer the one before the next word typed.
+        mLastCommittedWord = null;
+
         if (mWordComposer.isCursorFrontOrMiddleOfComposingWord()) {
             // If we are in the middle of a recorrection, we need to commit the recorrection
             // first so that we can remove the character at the current cursor position.
@@ -1370,6 +1426,118 @@ public final class InputLogic {
             }
         }
         return false;
+    }
+
+    /**
+     * SwiftKey-style: once [next] has been committed, checks whether the word before it was
+     * wrong ("tgats" autocorrected to "that'd", but the user writes "that's why") and replaces
+     * it. Only when the text right before the cursor is exactly "previous next". Returns the
+     * new previous word, or null if nothing changed.
+     */
+    private String revisePreviousWord(final SettingsValues settingsValues, final String next) {
+        final CommittedWord last = mLastCommittedWord;
+        mLastCommittedWord = null;
+        if (last == null || !last.mRevisable) return null;
+        if (System.currentTimeMillis() - last.mTimeMillis > REVISE_WINDOW_MILLIS) return null;
+        if (!settingsValues.mAutoCorrectionEnabledPerUserSettings
+                || settingsValues.mInputAttributes.mInputTypeNoAutoCorrect) return null;
+        if (next.isEmpty() || next.indexOf(' ') >= 0) return null;
+
+        final boolean typedIsDictionaryWord =
+                mDictionaryFacilitator.isValidMainDictionaryWord(last.mTyped)
+                || mDictionaryFacilitator.isValidMainDictionaryWord(
+                        last.mTyped.toLowerCase(getDictionaryFacilitatorLocale()));
+        final int index = PersonalMemory.revisePrevious(last.mTyped, last.mCommitted,
+                last.mCandidates, next, typedIsDictionaryWord);
+        if (index < 0) return null;
+        final String revised = LearnedWordsCore.Companion.matchCase(last.mTyped,
+                last.mCandidates.get(index));
+        if (revised.equals(last.mCommitted)) return null;
+
+        final String expected = last.mCommitted + " " + next;
+        final CharSequence before = mConnection.getTextBeforeCursor(expected.length() + 1, 0);
+        if (before == null || !before.toString().endsWith(expected)) return null;
+        if (before.length() > expected.length()
+                && Character.isLetterOrDigit(before.charAt(before.length() - expected.length() - 1))) {
+            return null;
+        }
+
+        mConnection.deleteTextBeforeCursor(expected.length());
+        mConnection.commitText(revised + " " + next, 1);
+        // Flash the change, like an autocorrection.
+        mConnection.commitCorrection(new CorrectionInfo(
+                mConnection.getExpectedSelectionEnd() - next.length() - 1 - revised.length(),
+                last.mCommitted, revised));
+        PersonalMemory.unlearn(last.mPreviousWord, last.mCommitted);
+        PersonalMemory.learn(last.mPreviousWord, revised);
+        mPendingRevision = new Revision(last.mCommitted, last.mTyped, revised, next,
+                last.mPreviousWord);
+        Log.d(TAG, "Revised previous word \"" + last.mCommitted + "\" -> \"" + revised
+                + "\" before \"" + next + "\"");
+        return revised;
+    }
+
+    /** Remembers the word just committed, so the next word can fix it. */
+    private void rememberCommittedWord(final SettingsValues settingsValues, final String typed,
+            final String committed, final int commitType, final String previousWord,
+            final SuggestedWords suggestedWords) {
+        // A word picked by hand, or one restored by undoing an autocorrection, is what the
+        // user wants; so is anything that is not a single plain word.
+        final boolean revisable = commitType != LastComposedWord.COMMIT_TYPE_MANUAL_PICK
+                && commitType != LastComposedWord.COMMIT_TYPE_CANCEL_AUTO_CORRECT
+                && typed != null && !typed.isEmpty() && committed.indexOf(' ') < 0
+                && !LearnedWords.isKept(typed)
+                && suggestedWords != null && !suggestedWords.isPrediction();
+        final ArrayList<String> candidates = new ArrayList<>();
+        if (revisable) {
+            for (int i = 0; i < Math.min(suggestedWords.size(), 6); i++) {
+                final SuggestedWordInfo info = suggestedWords.getInfo(i);
+                if (info.isKindOf(SuggestedWordInfo.KIND_EMOJI_SUGGESTION)) continue;
+                if (info.mWord.indexOf(' ') >= 0) continue;
+                candidates.add(info.mWord);
+            }
+        }
+        mLastCommittedWord = new CommittedWord(typed, committed, previousWord, candidates,
+                revisable && !candidates.isEmpty());
+    }
+
+    /**
+     * Backspace straight after the previous word was fixed puts the original back, and keeps
+     * it from then on if it was what the user typed. Returns true if it did.
+     */
+    private boolean undoRevision(final SettingsValues settingsValues) {
+        final Revision revision = mPendingRevision;
+        mPendingRevision = null;
+        if (revision == null || mWordComposer.isComposingWord() || mConnection.hasSelection()) {
+            return false;
+        }
+        final String expected = revision.mRevised + " " + revision.mNext;
+        final CharSequence before = mConnection.getTextBeforeCursor(expected.length() + 1, 0);
+        if (before == null) return false;
+        final String text = before.toString();
+        final String tail;
+        if (text.endsWith(expected + " ")) {
+            tail = " ";
+        } else if (text.endsWith(expected)) {
+            tail = "";
+        } else {
+            return false;
+        }
+        final int length = expected.length() + tail.length();
+        mConnection.beginBatchEdit();
+        mConnection.deleteTextBeforeCursor(length);
+        mConnection.commitText(revision.mOriginal + " " + revision.mNext + tail, 1);
+        mConnection.endBatchEdit();
+        PersonalMemory.unlearn(revision.mPreviousWord, revision.mRevised);
+        PersonalMemory.unlearn(revision.mRevised, revision.mNext);
+        if (shouldLearnFromCorrections(settingsValues)) {
+            PersonalMemory.learn(revision.mPreviousWord, revision.mOriginal);
+            PersonalMemory.learn(revision.mOriginal, revision.mNext);
+            if (revision.mOriginal.equals(revision.mTyped)) {
+                LearnedWords.onTypedWordPicked(revision.mTyped);
+            }
+        }
+        return true;
     }
 
     /** The word before, or null at the start of a sentence or when there is none. */
@@ -2450,6 +2618,8 @@ public final class InputLogic {
             Log.d(TAG, "commitChosenWord() : NgramContext = " + ngramContext);
             startTimeMillis = System.currentTimeMillis();
         }
+        final String typedWordForCommit = mWordComposer.isComposingWord()
+                ? mWordComposer.getTypedWord() : chosenWord;
         mConnection.commitText(chosenWordWithSuggestions, 1);
         if (DebugFlags.DEBUG_ENABLED) {
             long runTimeMillis = System.currentTimeMillis() - startTimeMillis;
@@ -2457,6 +2627,12 @@ public final class InputLogic {
                     + "Connection.commitText");
             startTimeMillis = System.currentTimeMillis();
         }
+        // Now that the next word is known, the previous one may need fixing.
+        final String revisedPreviousWord = revisePreviousWord(settingsValues, chosenWord);
+        final String previousWordForMemory = revisedPreviousWord != null
+                ? revisedPreviousWord : previousWordOf(ngramContext);
+        rememberCommittedWord(settingsValues, typedWordForCommit, chosenWord, commitType,
+                previousWordForMemory, suggestedWords);
         // Add the word to the user history dictionary
         performAdditionToUserHistoryDictionary(settingsValues, chosenWord, ngramContext, importance);
         // If the user just deleted a word, this may be what they typed instead of it.
@@ -2464,7 +2640,7 @@ public final class InputLogic {
         // Remember how the user writes, word by word, in any language.
         if (shouldLearnFromCorrections(settingsValues)) {
             // A split correction ("that why") is two words.
-            String previousWord = previousWordOf(ngramContext);
+            String previousWord = previousWordForMemory;
             for (final String word : chosenWord.split(" ")) {
                 if (word.isEmpty()) continue;
                 PersonalMemory.learn(previousWord, word);

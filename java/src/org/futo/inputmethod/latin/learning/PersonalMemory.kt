@@ -78,6 +78,18 @@ object PersonalMemory {
         scheduleSave()
     }
 
+    /** See [PersonalMemoryCore.revisePrevious]. */
+    @JvmStatic
+    fun revisePrevious(
+        typed: String,
+        committed: String,
+        candidates: List<String>,
+        next: String,
+        typedIsDictionaryWord: Boolean
+    ): Int = synchronized(core) {
+        core.revisePrevious(typed, committed, candidates, next, typedIsDictionaryWord)
+    }
+
     @JvmStatic
     fun isPersonalWord(word: String): Boolean = synchronized(core) { core.isPersonalWord(word) }
 
